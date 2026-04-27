@@ -1,0 +1,921 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Furniture Layout Planner</title>
+    <style>
+        :root {
+            --primary: #2563eb;
+            --bg: #f8fafc;
+            --panel: #ffffff;
+            --border: #e2e8f0;
+        }
+
+        body {
+            margin: 0;
+            font-family: 'Helvetica Neue', Arial, sans-serif;
+            background-color: var(--bg);
+            display: flex;
+            height: 100vh;
+            overflow: hidden;
+        }
+
+        /* サイドバー */
+        #sidebar {
+            width: 320px;
+            background: var(--panel);
+            border-right: 1px solid var(--border);
+            display: flex;
+            flex-direction: column;
+            padding: 20px;
+            box-shadow: 2px 0 5px rgba(0,0,0,0.05);
+            z-index: 10;
+            overflow-y: auto;
+        }
+
+        h2 { font-size: 1.2rem; margin-top: 0; color: #1e293b; }
+        .section { margin-bottom: 24px; }
+        .label { font-size: 0.85rem; font-weight: bold; color: #64748b; margin-bottom: 8px; display: block; }
+
+        button {
+            width: 100%;
+            padding: 10px;
+            margin-bottom: 8px;
+            background: var(--primary);
+            color: white;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-weight: 500;
+            transition: opacity 0.2s;
+        }
+        button:hover { opacity: 0.9; }
+        button.secondary { background: #64748b; }
+
+        input[type="file"] { display: none; }
+        .file-label {
+            display: block;
+            padding: 10px;
+            background: #e2e8f0;
+            text-align: center;
+            border-radius: 6px;
+            cursor: pointer;
+            margin-bottom: 10px;
+            font-size: 0.9rem;
+            font-weight: 500;
+        }
+
+        /* 編集エリアとズーム機能 */
+        #workspace {
+            flex: 1;
+            position: relative;
+            overflow: auto;
+            background-color: #f1f5f9;
+        }
+
+        #scroll-content {
+            position: relative;
+            min-width: 100%;
+            min-height: 100%;
+            background-image: 
+                linear-gradient(45deg, #e2e8f0 25%, transparent 25%), 
+                linear-gradient(-45deg, #e2e8f0 25%, transparent 25%), 
+                linear-gradient(45deg, transparent 75%, #e2e8f0 75%), 
+                linear-gradient(-45deg, transparent 75%, #e2e8f0 75%);
+            background-size: 20px 20px;
+        }
+
+        #canvas-container {
+            position: absolute;
+            top: 40px;
+            left: 40px;
+            background: white;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.1);
+            transform-origin: top left;
+        }
+
+        #floor-plan-img {
+            max-width: 100%;
+            display: block;
+            user-select: none;
+            pointer-events: none;
+        }
+
+        /* 家具パーツ */
+        .furniture {
+            position: absolute;
+            border-width: 2px;
+            border-style: solid;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: move;
+            box-sizing: border-box;
+            user-select: none;
+            transition: outline 0.1s;
+            z-index: 10;
+        }
+        .furniture.selected {
+            outline: 3px solid #ef4444;
+            box-shadow: 0 0 15px rgba(239, 68, 68, 0.4);
+            z-index: 15;
+        }
+        .furniture-label {
+            font-size: 40px;
+            color: #1e293b;
+            text-align: center;
+            pointer-events: none;
+            font-weight: bold;
+            text-shadow: 0 0 5px rgba(255,255,255,1), 0 0 10px rgba(255,255,255,1);
+            line-height: 1.2;
+            white-space: nowrap; /* 大きな文字が改行されて崩れるのを防ぐ */
+            z-index: 20;
+        }
+        .furniture-label .dims {
+            font-size: 32px;
+            color: #475569;
+            font-weight: normal;
+        }
+
+        /* リサイズハンドル */
+        .handle {
+            position: absolute;
+            width: 10px;
+            height: 10px;
+            background: white;
+            border: 1px solid var(--primary);
+            border-radius: 50%;
+        }
+        .handle-se { right: -5px; bottom: -5px; cursor: nwse-resize; }
+        .handle-rotate { 
+            top: -25px; 
+            left: 50%; 
+            transform: translateX(-50%); 
+            cursor: crosshair; 
+            background: #ef4444; 
+        }
+
+        /* 縮尺合わせ用レイヤー */
+        #calibration-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 20;
+        }
+        .calib-line {
+            stroke: #ef4444;
+            stroke-width: 3;
+            stroke-dasharray: 4;
+        }
+
+        /* ズームコントロール */
+        .zoom-controls {
+            display: flex;
+            gap: 5px;
+            margin-bottom: 8px;
+        }
+        .zoom-controls button {
+            margin-bottom: 0;
+            padding: 8px;
+            font-size: 0.8rem;
+        }
+
+        .prop-row { display: flex; gap: 10px; margin-bottom: 10px; align-items: center; }
+        .prop-row div { flex: 1; }
+        .prop-input {
+            width: 100%;
+            padding: 8px;
+            border: 1px solid var(--border);
+            border-radius: 4px;
+            box-sizing: border-box;
+        }
+
+        /* パーツ管理用セレクトボックス */
+        #furniture-select {
+            width: 100%;
+            padding: 8px;
+            border: 1px solid var(--border);
+            border-radius: 4px;
+            font-size: 0.9rem;
+            margin-bottom: 10px;
+            background-color: white;
+            cursor: pointer;
+        }
+
+        /* インライン入力ポップアップ */
+        #inline-input-container {
+            display: none;
+            position: fixed;
+            z-index: 1000;
+            background: white;
+            padding: 12px;
+            border: 2px solid var(--primary);
+            border-radius: 8px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.15);
+            transform: translate(-50%, -50%);
+        }
+        #inline-input-label {
+            font-size: 12px;
+            margin-bottom: 8px;
+            color: #64748b;
+            font-weight: bold;
+        }
+        .inline-input-group {
+            display: flex;
+            gap: 5px;
+        }
+        #inline-input {
+            width: 80px;
+            padding: 6px;
+            border: 1px solid var(--border);
+            border-radius: 4px;
+            font-size: 14px;
+        }
+        .inline-btn {
+            margin: 0;
+            padding: 6px 12px;
+            width: auto;
+            font-size: 14px;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- インライン入力ポップアップ -->
+    <div id="inline-input-container">
+        <div id="inline-input-label">実際の長さ(cm)</div>
+        <div class="inline-input-group">
+            <input type="number" id="inline-input" placeholder="例: 200">
+            <button id="inline-input-ok" class="inline-btn">OK</button>
+            <button id="inline-input-cancel" class="inline-btn secondary">取消</button>
+        </div>
+    </div>
+
+    <div id="sidebar">
+        <h2>レイアウト設計</h2>
+        
+        <div class="section">
+            <span class="label">1. 間取り図をロード</span>
+            <label class="file-label" for="image-upload">画像をアップロード</label>
+            <input type="file" id="image-upload" accept="image/*">
+            <button class="secondary" onclick="rotateImage()" style="margin-top: 5px;">画像を90度回転</button>
+            <div class="zoom-controls" style="margin-top: 10px;">
+                <button class="secondary" onclick="setZoom(state.zoom * 1.2)">拡大</button>
+                <button class="secondary" onclick="setZoom(state.zoom / 1.2)">縮小</button>
+                <button class="secondary" onclick="fitZoom()">全体表示</button>
+            </div>
+        </div>
+
+        <div class="section">
+            <span class="label">2. 縮尺を合わせる (精度UP)</span>
+            <p style="font-size: 0.7rem; color: #64748b; margin-top:0;">寸法が書かれた壁をドラッグでなぞります。何度も測るほど予測精度が向上します。</p>
+            <button id="calib-btn" onclick="toggleCalibration()" style="background: #10b981;">縮尺設定モードを開始</button>
+            <div id="current-scale" style="font-size: 0.8rem; margin-top: 5px; text-align: center; color: #10b981; font-weight: bold;">精度: 未設定 (学習0回)</div>
+            
+            <div style="margin-top: 15px; border-top: 1px dashed var(--border); padding-top: 10px;">
+                <span class="label">距離を測る (メジャー)</span>
+                <p style="font-size: 0.7rem; color: #64748b; margin-top:0;">任意の場所をドラッグして、現在の縮尺での長さを測ります。</p>
+                <button id="measure-btn" class="secondary" onclick="toggleMeasureMode()">長さを測る</button>
+            </div>
+        </div>
+
+        <div class="section">
+            <span class="label">3. 家具パーツ作成</span>
+            <div class="prop-row">
+                <div style="flex: 2;">
+                    <input type="text" id="new-name" class="prop-input" placeholder="名前 (例: 本棚)">
+                </div>
+                <div style="flex: 1;">
+                    <input type="color" id="new-color" class="prop-input" value="#2563eb" style="padding: 0; height: 36px; cursor: pointer;">
+                </div>
+            </div>
+            <div class="prop-row">
+                <div>
+                    <input type="number" id="new-w" class="prop-input" placeholder="幅(cm)">
+                </div>
+                <div>
+                    <input type="number" id="new-h" class="prop-input" placeholder="奥行(cm)">
+                </div>
+            </div>
+            <button type="button" onclick="createFurniture()" style="background: #2563eb;">パーツを作成して配置</button>
+        </div>
+
+        <div class="section">
+            <span class="label">4. パーツ管理</span>
+            
+            <!-- プルダウンリスト -->
+            <select id="furniture-select" onchange="onSelectFurnitureFromDropdown(this.value)">
+                <option value="">-- パーツを選択 --</option>
+            </select>
+            
+            <!-- 選択中のパーツ専用エディタ -->
+            <div id="parts-editor" style="display: none; padding: 10px; background: #f8fafc; border: 1px solid var(--border); border-radius: 6px;">
+                <div class="prop-row">
+                    <div style="flex: 2;">
+                        <span class="label" style="font-size: 0.75rem;">名前</span>
+                        <input type="text" id="edit-name" class="prop-input" oninput="onEditFurniture('name', this.value)">
+                    </div>
+                    <div style="flex: 1;">
+                        <span class="label" style="font-size: 0.75rem;">色</span>
+                        <input type="color" id="edit-color" class="prop-input" style="padding: 0; height: 32px;" oninput="onEditFurniture('color', this.value)">
+                    </div>
+                </div>
+                <div class="prop-row">
+                    <div>
+                        <span class="label" style="font-size: 0.75rem;">幅 (cm)</span>
+                        <input type="number" id="edit-w" class="prop-input" oninput="onEditFurniture('w', parseFloat(this.value))">
+                    </div>
+                    <div>
+                        <span class="label" style="font-size: 0.75rem;">奥行 (cm)</span>
+                        <input type="number" id="edit-h" class="prop-input" oninput="onEditFurniture('h', parseFloat(this.value))">
+                    </div>
+                </div>
+                <div style="display: flex; gap: 5px; margin-top: 10px;">
+                    <button type="button" id="edit-visible-btn" class="secondary" style="flex: 1; margin: 0;" onclick="toggleFurnitureVisibility()">非表示にする</button>
+                    <button type="button" class="secondary" style="background: #ef4444; flex: 1; margin: 0;" onclick="deleteFurniture()">削除</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="workspace">
+        <div id="scroll-content">
+            <div id="canvas-container">
+                <img id="floor-plan-img" src="" alt="" style="transform-origin: top left;">
+                <svg id="calibration-layer">
+                    <!-- キャリブレーション用の線 -->
+                    <line id="calib-line" class="calib-line" x1="0" y1="0" x2="0" y2="0" style="display: none;"></line>
+                    <!-- メジャー機能用の線とテキスト -->
+                    <line id="measure-line" stroke="#2563eb" stroke-width="3" stroke-dasharray="6" x1="0" y1="0" x2="0" y2="0" style="display: none;"></line>
+                    <text id="measure-text" fill="#2563eb" font-weight="bold" font-size="100px" x="0" y="0" style="display: none; text-shadow: -3px -3px 0 #fff, 3px -3px 0 #fff, -3px 3px 0 #fff, 3px 3px 0 #fff, 0px 0px 10px #fff;">0 cm</text>
+                </svg>
+                <!-- 家具パーツがここに生成される -->
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- 状態管理 (State) ---
+        let state = {
+            scale: parseFloat(localStorage.getItem('layout_scale')) || 1,
+            calibData: JSON.parse(localStorage.getItem('layout_calibData')) || [],
+            furnitures: JSON.parse(localStorage.getItem('layout_furnitures')) || [],
+            selectedId: null,
+            zoom: 1,
+            imageRotation: parseInt(localStorage.getItem('layout_rotation')) || 0
+        };
+
+        function saveState() {
+            localStorage.setItem('layout_furnitures', JSON.stringify(state.furnitures));
+            localStorage.setItem('layout_scale', state.scale);
+            localStorage.setItem('layout_calibData', JSON.stringify(state.calibData));
+            localStorage.setItem('layout_rotation', state.imageRotation);
+        }
+
+        const container = document.getElementById('canvas-container');
+        const imgInput = document.getElementById('image-upload');
+        const floorImg = document.getElementById('floor-plan-img');
+        const currentScaleDisplay = document.getElementById('current-scale');
+
+        // --- 初期化 ---
+        function init() {
+            if (state.calibData.length > 0) {
+                currentScaleDisplay.textContent = `精度: 学習${state.calibData.length}回 (1cm=${state.scale.toFixed(2)}px)`;
+            }
+            fullRender();
+        }
+        window.onload = init;
+
+        // --- UI & キャンバス レンダー ---
+        function fullRender() {
+            container.querySelectorAll('.furniture').forEach(el => el.remove());
+
+            state.furnitures.forEach(f => {
+                if (!f.visible) return;
+
+                const el = document.createElement('div');
+                el.className = 'furniture' + (state.selectedId === f.id ? ' selected' : '');
+                el.dataset.id = f.id;
+                
+                el.style.width = (f.w * state.scale) + 'px';
+                el.style.height = (f.h * state.scale) + 'px';
+                el.style.left = f.x + 'px';
+                el.style.top = f.y + 'px';
+                el.style.transform = `rotate(${f.rotation}deg)`;
+                
+                el.style.borderColor = f.color;
+                el.style.backgroundColor = f.color + '4d'; // 透過度を30%に変更 (hex: 4d)
+                
+                const wPx = Math.round(f.w);
+                const hPx = Math.round(f.h);
+                
+                el.innerHTML = `
+                    <div class="furniture-label">${f.name}<br><span class="dims">${wPx}x${hPx}</span></div>
+                    <div class="handle handle-se"></div>
+                    <div class="handle handle-rotate"></div>
+                `;
+                
+                el.addEventListener('mousedown', onFurnitureMouseDown);
+                container.appendChild(el);
+            });
+
+            renderSelectAndEditor();
+        }
+
+        function renderSelectAndEditor() {
+            const select = document.getElementById('furniture-select');
+            select.innerHTML = '<option value="">-- パーツを選択 --</option>';
+            
+            state.furnitures.forEach(f => {
+                const opt = document.createElement('option');
+                opt.value = f.id;
+                opt.textContent = `${f.name} ${f.visible ? '' : '(非表示)'}`;
+                if (state.selectedId === f.id) opt.selected = true;
+                select.appendChild(opt);
+            });
+            
+            const editor = document.getElementById('parts-editor');
+            if (state.selectedId) {
+                const f = state.furnitures.find(x => x.id === state.selectedId);
+                if (f) {
+                    editor.style.display = 'block';
+                    document.getElementById('edit-name').value = f.name;
+                    document.getElementById('edit-color').value = f.color;
+                    document.getElementById('edit-w').value = Math.round(f.w);
+                    document.getElementById('edit-h').value = Math.round(f.h);
+                    
+                    const visBtn = document.getElementById('edit-visible-btn');
+                    visBtn.textContent = f.visible ? '非表示にする' : '表示する';
+                    visBtn.style.background = f.visible ? '#64748b' : '#10b981';
+                } else {
+                    editor.style.display = 'none';
+                }
+            } else {
+                editor.style.display = 'none';
+            }
+        }
+
+        // --- パーツ作成と管理 ---
+        function createFurniture() {
+            if (state.calibData.length === 0) {
+                console.warn("縮尺が未設定です。");
+            }
+
+            const name = document.getElementById('new-name').value || 'カスタムパーツ';
+            const color = document.getElementById('new-color').value || '#2563eb';
+            const w = parseFloat(document.getElementById('new-w').value) || 100;
+            const h = parseFloat(document.getElementById('new-h').value) || 100;
+            
+            const workspace = document.getElementById('workspace');
+            const scrollLeft = workspace.scrollLeft;
+            const scrollTop = workspace.scrollTop;
+            
+            const centerX = (scrollLeft + workspace.clientWidth / 2 - 40) / state.zoom;
+            const centerY = (scrollTop + workspace.clientHeight / 2 - 40) / state.zoom;
+
+            const newF = {
+                id: 'f_' + Date.now(),
+                name, color, w, h,
+                visible: true,
+                x: centerX,
+                y: centerY,
+                rotation: 0
+            };
+            
+            const offset = (state.furnitures.length % 5) * 20;
+            newF.x += offset;
+            newF.y += offset;
+            
+            state.furnitures.push(newF);
+            state.selectedId = newF.id;
+            saveState();
+            
+            document.getElementById('new-name').value = '';
+            document.getElementById('new-w').value = '';
+            document.getElementById('new-h').value = '';
+            
+            fullRender();
+        }
+
+        function onSelectFurnitureFromDropdown(id) {
+            state.selectedId = id || null;
+            renderSelectAndEditor();
+            
+            document.querySelectorAll('.furniture').forEach(el => {
+                if(el.dataset.id === id) el.classList.add('selected');
+                else el.classList.remove('selected');
+            });
+        }
+
+        function onEditFurniture(key, value) {
+            if(!state.selectedId) return;
+            const f = state.furnitures.find(x => x.id === state.selectedId);
+            if(f) {
+                if(key === 'w' || key === 'h') value = value || 10;
+                f[key] = value;
+                saveState();
+                
+                updateDOMInstance(f.id);
+                
+                if(key === 'name') {
+                    const opt = document.querySelector(`#furniture-select option[value="${f.id}"]`);
+                    if(opt) opt.textContent = `${f.name} ${f.visible ? '' : '(非表示)'}`;
+                }
+            }
+        }
+
+        function updateDOMInstance(id) {
+            const f = state.furnitures.find(x => x.id === id);
+            const el = document.querySelector(`.furniture[data-id="${id}"]`);
+            if(f && el) {
+                el.style.width = (f.w * state.scale) + 'px';
+                el.style.height = (f.h * state.scale) + 'px';
+                el.style.borderColor = f.color;
+                el.style.backgroundColor = f.color + '4d'; // 透過度を30%に変更
+                const wPx = Math.round(f.w);
+                const hPx = Math.round(f.h);
+                el.querySelector('.furniture-label').innerHTML = `${f.name}<br><span class="dims">${wPx}x${hPx}</span>`;
+            }
+        }
+
+        function toggleFurnitureVisibility() {
+            if(!state.selectedId) return;
+            const f = state.furnitures.find(x => x.id === state.selectedId);
+            if(f) {
+                f.visible = !f.visible;
+                saveState();
+                fullRender();
+            }
+        }
+
+        function deleteFurniture() {
+            if(!state.selectedId) return;
+            if(!confirm('このパーツを完全に削除しますか？')) return;
+            
+            state.furnitures = state.furnitures.filter(x => x.id !== state.selectedId);
+            state.selectedId = null;
+            
+            const select = document.getElementById('furniture-select');
+            if(select) select.value = "";
+            
+            saveState();
+            fullRender();
+        }
+
+        // --- ドラッグ・リサイズ・回転 処理 ---
+        let isDragging = false, isResizing = false, isRotating = false;
+        let screenStartX, screenStartY, startElementX, startElementY, startW, startH, startRot;
+        let activeDOMElement = null;
+
+        function onFurnitureMouseDown(e) {
+            if (isCalibrating || isMeasuring) return;
+            
+            const id = e.currentTarget.dataset.id;
+            if(state.selectedId !== id) {
+                state.selectedId = id;
+                renderSelectAndEditor();
+                document.querySelectorAll('.furniture').forEach(el => el.classList.remove('selected'));
+                e.currentTarget.classList.add('selected');
+            }
+
+            activeDOMElement = e.currentTarget;
+
+            if (e.target.classList.contains('handle-se')) isResizing = true;
+            else if (e.target.classList.contains('handle-rotate')) isRotating = true;
+            else isDragging = true;
+
+            screenStartX = e.clientX;
+            screenStartY = e.clientY;
+            startElementX = parseFloat(activeDOMElement.style.left) || 0;
+            startElementY = parseFloat(activeDOMElement.style.top) || 0;
+            
+            const f = state.furnitures.find(x => x.id === id);
+            startW = f.w;
+            startH = f.h;
+            
+            e.stopPropagation();
+        }
+
+        window.addEventListener('mousemove', (e) => {
+            if (!activeDOMElement || !state.selectedId) return;
+
+            const dx = (e.clientX - screenStartX) / state.zoom;
+            const dy = (e.clientY - screenStartY) / state.zoom;
+
+            if (isDragging) {
+                activeDOMElement.style.left = (startElementX + dx) + 'px';
+                activeDOMElement.style.top = (startElementY + dy) + 'px';
+            } 
+            else if (isResizing) {
+                let newW = Math.max(10, startW + dx / state.scale);
+                let newH = Math.max(10, startH + dy / state.scale);
+                activeDOMElement.style.width = (newW * state.scale) + 'px';
+                activeDOMElement.style.height = (newH * state.scale) + 'px';
+                activeDOMElement.querySelector('.dims').textContent = `${Math.round(newW)}x${Math.round(newH)}`;
+                
+                const editW = document.getElementById('edit-w');
+                const editH = document.getElementById('edit-h');
+                if(editW) editW.value = Math.round(newW);
+                if(editH) editH.value = Math.round(newH);
+            }
+            else if (isRotating) {
+                const rect = activeDOMElement.getBoundingClientRect();
+                const centerX = rect.left + rect.width / 2;
+                const centerY = rect.top + rect.height / 2;
+                const angle = Math.atan2(e.clientY - centerY, e.clientX - centerX);
+                let degree = angle * (180 / Math.PI) + 90;
+                
+                degree = Math.round(degree / 45) * 45;
+                
+                activeDOMElement.style.transform = `rotate(${degree}deg)`;
+                activeDOMElement.dataset.tempRot = degree;
+            }
+        });
+
+        window.addEventListener('mouseup', () => {
+            if (activeDOMElement && state.selectedId) {
+                const f = state.furnitures.find(x => x.id === state.selectedId);
+                if(f) {
+                    if (isDragging) {
+                        f.x = parseFloat(activeDOMElement.style.left);
+                        f.y = parseFloat(activeDOMElement.style.top);
+                    } else if (isResizing) {
+                        f.w = parseFloat(activeDOMElement.style.width) / state.scale;
+                        f.h = parseFloat(activeDOMElement.style.height) / state.scale;
+                    } else if (isRotating) {
+                        f.rotation = parseFloat(activeDOMElement.dataset.tempRot) || f.rotation;
+                    }
+                    saveState();
+                }
+            }
+
+            isDragging = false;
+            isResizing = false;
+            isRotating = false;
+            activeDOMElement = null;
+        });
+
+        document.getElementById('workspace').addEventListener('click', (e) => {
+            if (e.target.id === 'scroll-content' || e.target.id === 'canvas-container' || e.target.id === 'floor-plan-img') {
+                if(state.selectedId !== null) {
+                    state.selectedId = null;
+                    renderSelectAndEditor();
+                    document.querySelectorAll('.furniture').forEach(el => el.classList.remove('selected'));
+                }
+            }
+        });
+
+        // --- 画像アップロード、ズーム ---
+        function getLocalPosition(e) {
+            const rect = container.getBoundingClientRect();
+            return { x: (e.clientX - rect.left) / state.zoom, y: (e.clientY - rect.top) / state.zoom };
+        }
+
+        function setZoom(newZoom) {
+            state.zoom = Math.max(0.1, Math.min(newZoom, 5));
+            container.style.transform = `scale(${state.zoom})`;
+            const padding = 40;
+            document.getElementById('scroll-content').style.width = (parseFloat(container.style.width) * state.zoom + padding * 2) + 'px';
+            document.getElementById('scroll-content').style.height = (parseFloat(container.style.height) * state.zoom + padding * 2) + 'px';
+        }
+
+        function fitZoom() {
+            if (!floorImg.src || !floorImg.naturalWidth) return;
+            const workRect = document.getElementById('workspace').getBoundingClientRect();
+            const containerW = parseFloat(container.style.width);
+            const containerH = parseFloat(container.style.height);
+            setZoom(Math.min((workRect.width * 0.9) / containerW, (workRect.height * 0.9) / containerH, 1));
+        }
+
+        function rotateImage() {
+            state.imageRotation = (state.imageRotation + 90) % 360;
+            updateImageTransform();
+            saveState();
+        }
+
+        function updateImageTransform() {
+            if (!floorImg.src) return;
+            if (state.imageRotation === 90) {
+                floorImg.style.transform = `rotate(90deg) translateY(-100%)`;
+                container.style.width = floorImg.naturalHeight + 'px';
+                container.style.height = floorImg.naturalWidth + 'px';
+            } else if (state.imageRotation === 180) {
+                floorImg.style.transform = `rotate(180deg) translate(-100%, -100%)`;
+                container.style.width = floorImg.naturalWidth + 'px';
+                container.style.height = floorImg.naturalHeight + 'px';
+            } else if (state.imageRotation === 270) {
+                floorImg.style.transform = `rotate(270deg) translateX(-100%)`;
+                container.style.width = floorImg.naturalHeight + 'px';
+                container.style.height = floorImg.naturalWidth + 'px';
+            } else {
+                floorImg.style.transform = `rotate(0deg)`;
+                container.style.width = floorImg.naturalWidth + 'px';
+                container.style.height = floorImg.naturalHeight + 'px';
+            }
+            setZoom(state.zoom);
+        }
+
+        imgInput.onchange = (e) => {
+            const file = e.target.files[0];
+            if (file) {
+                const reader = new FileReader();
+                reader.onload = (event) => {
+                    floorImg.src = event.target.result;
+                    floorImg.onload = () => {
+                        updateImageTransform();
+                        fitZoom();
+                    };
+                };
+                reader.readAsDataURL(file);
+            }
+        };
+
+        // --- 学習型キャリブレーション ＆ メジャー機能 ---
+        let isCalibrating = false, isAwaitingInput = false, calibStartX = 0, calibStartY = 0;
+        let isMeasuring = false, measureStartX = 0, measureStartY = 0;
+        
+        const calibLine = document.getElementById('calib-line');
+        const calibBtn = document.getElementById('calib-btn');
+        const measureLine = document.getElementById('measure-line');
+        const measureText = document.getElementById('measure-text');
+        const measureBtn = document.getElementById('measure-btn');
+
+        function toggleCalibration() {
+            if (!floorImg.src) { alert("先に間取り図画像をアップロードしてください。"); return; }
+            if (isAwaitingInput) return;
+
+            isCalibrating = !isCalibrating;
+            if (isCalibrating) {
+                if (isMeasuring) toggleMeasureMode(); // 排他制御
+                
+                calibBtn.textContent = "壁から壁をドラッグ...";
+                calibBtn.style.background = "#ef4444";
+                document.querySelectorAll('.furniture').forEach(f => f.style.pointerEvents = 'none');
+                container.style.cursor = 'crosshair';
+            } else {
+                calibBtn.textContent = "縮尺設定モードを開始";
+                calibBtn.style.background = "#10b981";
+                calibLine.style.display = 'none';
+                document.querySelectorAll('.furniture').forEach(f => f.style.pointerEvents = 'auto');
+                container.style.cursor = 'default';
+            }
+        }
+
+        function toggleMeasureMode() {
+            if (!floorImg.src) { alert("先に間取り図画像をアップロードしてください。"); return; }
+            if (state.calibData.length === 0) { alert("先に「縮尺を合わせる」を行ってください。"); return; }
+            if (isAwaitingInput) return;
+
+            isMeasuring = !isMeasuring;
+            if (isMeasuring) {
+                if (isCalibrating) toggleCalibration(); // 排他制御
+                
+                measureBtn.textContent = "ドラッグで測る...";
+                measureBtn.style.background = "#2563eb";
+                document.querySelectorAll('.furniture').forEach(f => f.style.pointerEvents = 'none');
+                container.style.cursor = 'crosshair';
+            } else {
+                measureBtn.textContent = "長さを測る";
+                measureBtn.style.background = "#64748b";
+                measureLine.style.display = 'none';
+                measureText.style.display = 'none';
+                document.querySelectorAll('.furniture').forEach(f => f.style.pointerEvents = 'auto');
+                container.style.cursor = 'default';
+            }
+        }
+
+        container.addEventListener('mousedown', (e) => {
+            const pos = getLocalPosition(e);
+            if (isCalibrating && !isAwaitingInput) {
+                calibStartX = pos.x; calibStartY = pos.y;
+                calibLine.setAttribute('x1', calibStartX); calibLine.setAttribute('y1', calibStartY);
+                calibLine.setAttribute('x2', calibStartX); calibLine.setAttribute('y2', calibStartY);
+                calibLine.style.display = 'block';
+            } else if (isMeasuring) {
+                measureStartX = pos.x; measureStartY = pos.y;
+                measureLine.setAttribute('x1', measureStartX); measureLine.setAttribute('y1', measureStartY);
+                measureLine.setAttribute('x2', measureStartX); measureLine.setAttribute('y2', measureStartY);
+                measureLine.style.display = 'block';
+                measureText.style.display = 'block';
+                measureText.textContent = "0 cm";
+            }
+        });
+
+        container.addEventListener('mousemove', (e) => {
+            const pos = getLocalPosition(e);
+            if (isCalibrating && calibLine.style.display === 'block' && !isAwaitingInput) {
+                let dx = pos.x - calibStartX, dy = pos.y - calibStartY;
+                let endX = pos.x, endY = pos.y;
+                if (Math.abs(dx) > Math.abs(dy)) endY = calibStartY; else endX = calibStartX;
+                calibLine.setAttribute('x2', endX); calibLine.setAttribute('y2', endY);
+            } else if (isMeasuring && measureLine.style.display === 'block') {
+                let dx = pos.x - measureStartX, dy = pos.y - measureStartY;
+                let endX = pos.x, endY = pos.y;
+                
+                // 直交スナップ（水平・垂直を判定）
+                if (Math.abs(dx) > Math.abs(dy)) {
+                    endY = measureStartY; // 水平にスナップ
+                } else {
+                    endX = measureStartX; // 垂直にスナップ
+                }
+                
+                measureLine.setAttribute('x2', endX); 
+                measureLine.setAttribute('y2', endY);
+                
+                const distancePx = Math.sqrt(Math.pow(endX - measureStartX, 2) + Math.pow(endY - measureStartY, 2));
+                const cm = (distancePx / state.scale).toFixed(1);
+                
+                // 文字が大きくなったのでオフセットを調整
+                measureText.setAttribute('x', endX + 30);
+                measureText.setAttribute('y', endY + 50);
+                measureText.textContent = `${cm} cm`;
+            }
+        });
+
+        container.addEventListener('mouseup', (e) => {
+            const pos = getLocalPosition(e);
+            if (isCalibrating && calibLine.style.display === 'block' && !isAwaitingInput) {
+                let dx = pos.x - calibStartX, dy = pos.y - calibStartY;
+                let endX = pos.x, endY = pos.y;
+                if (Math.abs(dx) > Math.abs(dy)) endY = calibStartY; else endX = calibStartX;
+                
+                calibLine.setAttribute('x2', endX); calibLine.setAttribute('y2', endY);
+                const distancePx = Math.sqrt(Math.pow(endX - calibStartX, 2) + Math.pow(endY - calibStartY, 2));
+                
+                if (distancePx > 20) {
+                    isAwaitingInput = true;
+                    const inputContainer = document.getElementById('inline-input-container');
+                    const inputField = document.getElementById('inline-input');
+                    
+                    const rect = container.getBoundingClientRect();
+                    inputContainer.style.left = (rect.left + ((calibStartX + endX) / 2) * state.zoom) + 'px';
+                    inputContainer.style.top = (rect.top + ((calibStartY + endY) / 2) * state.zoom) + 'px';
+                    inputContainer.style.display = 'block';
+
+                    let predictedCm = state.calibData.length > 0 ? (distancePx / state.scale).toFixed(1) : "";
+                    document.getElementById('inline-input-label').textContent = predictedCm ? `予測: ${predictedCm} cm (修正可)` : `この線の実際の長さは？(cm)`;
+                    inputField.value = predictedCm;
+                    setTimeout(() => inputField.focus(), 10);
+
+                    const confirmInput = () => {
+                        const actualCm = parseFloat(inputField.value);
+                        if (!isNaN(actualCm) && actualCm > 0) {
+                            state.calibData.push({ px: distancePx, cm: actualCm });
+                            let totalPx = 0, totalCm = 0;
+                            state.calibData.forEach(d => { totalPx += d.px; totalCm += d.cm; });
+                            state.scale = totalPx / totalCm;
+                            
+                            currentScaleDisplay.textContent = `精度: 学習${state.calibData.length}回 (1cm=${state.scale.toFixed(2)}px)`;
+                            saveState();
+                            fullRender();
+                        }
+                        cleanup();
+                    };
+
+                    const cleanup = () => {
+                        inputContainer.style.display = 'none';
+                        isAwaitingInput = false;
+                        toggleCalibration();
+                    };
+
+                    document.getElementById('inline-input-ok').onclick = confirmInput;
+                    document.getElementById('inline-input-cancel').onclick = cleanup;
+                    inputField.onkeydown = (ev) => {
+                        if (ev.key === 'Enter') confirmInput();
+                        if (ev.key === 'Escape') cleanup();
+                    };
+                } else {
+                    toggleCalibration();
+                }
+            } else if (isMeasuring && measureLine.style.display === 'block') {
+                let dx = pos.x - measureStartX, dy = pos.y - measureStartY;
+                let endX = pos.x, endY = pos.y;
+                
+                // ドラッグ終了時も直交スナップを維持
+                if (Math.abs(dx) > Math.abs(dy)) {
+                    endY = measureStartY;
+                } else {
+                    endX = measureStartX;
+                }
+                
+                measureLine.setAttribute('x2', endX); 
+                measureLine.setAttribute('y2', endY);
+                
+                const distancePx = Math.sqrt(Math.pow(endX - measureStartX, 2) + Math.pow(endY - measureStartY, 2));
+                const cm = (distancePx / state.scale).toFixed(1);
+                
+                // 文字が大きくなったのでオフセットを調整
+                measureText.setAttribute('x', endX + 30);
+                measureText.setAttribute('y', endY + 50);
+                measureText.textContent = `${cm} cm`;
+                
+                // メジャー計測後は線とテキストをそのまま残す（次回クリック時に新しく引かれる）
+            }
+        });
+    </script>
+</body>
+</html>
